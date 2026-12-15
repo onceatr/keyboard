@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/keyboardRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#12161F"
+    android:layoutDirection="ltr"
+    android:orientation="vertical"
+    android:paddingBottom="6dp">
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:background="#1A202E"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <TextView
+                android:id="@+id/btnAiRewrite"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:background="#2A3447"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="✨ صياغة"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnClipboard"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="8dp"
+                android:background="#2A3447"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="📋 الحافظة"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:id="@+id/suggestionsContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:id="@+id/keysContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="4dp"
+        android:paddingTop="6dp" />
+</LinearLayout>
