@@ -173,7 +173,7 @@ public class SmartKeyboardService extends InputMethodService {
                         || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
                 || (klass == InputType.TYPE_CLASS_NUMBER
                         && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        boolean noLearning = (info.imeOptions & EditorInfo.IME_FLAG_NO_LEARNING) != 0;
+        boolean noLearning = (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
         boolean noSuggestions = (type & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
         return password || noLearning || noSuggestions;
     }
