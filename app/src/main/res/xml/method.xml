@@ -4,13 +4,11 @@
     android:supportsInlineSuggestions="true">
 
     <subtype
-        android:name="ar_SA"
         android:imeSubtypeLocale="ar"
         android:imeSubtypeMode="keyboard"
         android:label="العربية" />
 
     <subtype
-        android:name="en_US"
         android:imeSubtypeLocale="en_US"
         android:imeSubtypeMode="keyboard"
         android:label="English" />
