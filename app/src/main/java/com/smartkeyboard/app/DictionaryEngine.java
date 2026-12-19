@@ -19,6 +19,8 @@ public class DictionaryEngine {
 
     private final TrieNode root = new TrieNode();
     private final List<String> allWords = new ArrayList<>();
+    // فهرس بادئات: أول 3 أحرف مطبّعة ← كلماتها، فلا بحث خطي كامل عند كل ضغطة
+    private final Map<String, List<String>> prefixIndex = new HashMap<>();
 
     private static final String ARABIC_WORDS =
             "السلام عليكم ورحمة الله وبركاته مرحبا شكرا جزيلا ممتاز تطبيق كيبورد ذكي صباح الخير مساء النور " +
@@ -73,15 +75,33 @@ public class DictionaryEngine {
             "smart keyboard android application version update feature design";
 
     public DictionaryEngine() {
+        this("");
+    }
+
+    /** قاموس مع كلمات اللهجة المختارة إضافة إلى الفصحى والإنجليزية. */
+    public DictionaryEngine(String dialect) {
         for (String w : ARABIC_WORDS.split("\\s+")) insert(w);
         for (String w : ENGLISH_WORDS.split("\\s+")) insert(w);
+        String dialectWords = ArabicTools.dialectWords(dialect);
+        if (!dialectWords.isEmpty()) {
+            for (String w : dialectWords.split("\\s+")) insert(w);
+        }
     }
 
     public void insert(String word) {
         if (word == null || word.isEmpty()) return;
         String key = normalize(word);
         if (key.isEmpty()) return;
-        if (!allWords.contains(word)) allWords.add(word);
+        if (!allWords.contains(word)) {
+            allWords.add(word);
+            String bucket = key.substring(0, Math.min(3, key.length()));
+            List<String> list = prefixIndex.get(bucket);
+            if (list == null) {
+                list = new ArrayList<>();
+                prefixIndex.put(bucket, list);
+            }
+            list.add(word);
+        }
         TrieNode curr = root;
         for (char c : key.toCharArray()) {
             TrieNode next = curr.children.get(c);
@@ -132,7 +152,10 @@ public class DictionaryEngine {
         List<String> results = new ArrayList<>();
         if (prefix == null || prefix.isEmpty() || limit <= 0) return results;
         String key = normalize(prefix);
-        for (String w : allWords) {
+        String bucket = key.substring(0, Math.min(3, key.length()));
+        List<String> candidates = prefixIndex.get(bucket);
+        if (candidates == null) return results;
+        for (String w : candidates) {
             if (results.size() >= limit) break;
             String nw = normalize(w);
             if (nw.startsWith(key) && !nw.equals(key)) {
@@ -157,7 +180,10 @@ public class DictionaryEngine {
      * تصحيح تقريبي: أقرب كلمة قاموسية بمسافة تحرير صغيرة، أو null.
      */
     public String correct(String word) {
-        if (word == null || word.length() < 3 || isKnown(word)) return null;
+        if (word == null || word.isEmpty()) return null;
+        String spelling = ArabicTools.spellingFix(word);
+        if (spelling != null && !spelling.equals(word)) return spelling;
+        if (word.length() < 3 || isKnown(word)) return null;
         String key = normalize(word);
         int maxDist = word.length() <= 4 ? 1 : 2;
         String best = null;
@@ -173,6 +199,46 @@ public class DictionaryEngine {
             }
         }
         return bestDist <= maxDist ? best : null;
+    }
+
+    public List<String> allWords() {
+        return allWords;
+    }
+
+    /**
+     * مطابقة الكتابة بالسحب: كلمة قاموسية حروفها متسلسلة داخل مسار
+     * المفاتيح الملموسة وتبدأ وتنتهي بطرفي المسار. الأقرب طولاً أولاً.
+     */
+    public String glideMatch(List<String> path) {
+        if (path == null || path.size() < 3) return null;
+        String first = normalize(path.get(0));
+        String last = normalize(path.get(path.size() - 1));
+        StringBuilder pathText = new StringBuilder();
+        for (String k : path) pathText.append(normalize(k));
+        String pathStr = pathText.toString();
+        String best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (String w : allWords) {
+            String nw = normalize(w);
+            if (nw.length() < 3 || nw.length() > pathStr.length() + 2) continue;
+            if (!nw.startsWith(first) || !nw.endsWith(last)) continue;
+            if (!isSubsequence(nw, pathStr)) continue;
+            int score = Math.abs(pathStr.length() - nw.length()) * 2
+                    + Math.abs(path.size() - nw.length());
+            if (score < bestScore) {
+                bestScore = score;
+                best = w;
+            }
+        }
+        return best;
+    }
+
+    private boolean isSubsequence(String needle, String haystack) {
+        int i = 0;
+        for (int j = 0; j < haystack.length() && i < needle.length(); j++) {
+            if (needle.charAt(i) == haystack.charAt(j)) i++;
+        }
+        return i == needle.length();
     }
 
     private int editDistance(String a, String b, int cutoff) {
