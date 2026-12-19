@@ -32,6 +32,8 @@ import java.util.List;
  * تعلّم محلي واقتراحات وتصحيح، قوالب واختصارات، حافظة متعددة مع تثبيت،
  * وضع خاص للحقول الحساسة، إيموجي، كتابة صوتية، وزر «اسأل ميوز» بالمشاركة
  * أو بالبريد إلى عنوان يكتبه المستخدم في الإعدادات. لا إنترنت ولا مفاتيح.
+ * v1.1.1: مظهر زجاجي محاكى بتدرّجات وشفافية خفيفة (دون blur مكلف)
+ * وأنيميشن خفيف للضغط والانتقالات، وكلاهما قابل للإيقاف من الإعدادات.
  */
 public class SmartKeyboardService extends InputMethodService {
 
@@ -53,7 +55,11 @@ public class SmartKeyboardService extends InputMethodService {
     private LinearLayout keysContainer;
     private LinearLayout suggestionsContainer;
 
-    private int colorBg, colorBar, colorKey, colorKeyText, colorAccent, colorChip;
+    private int colorBg, colorBgEnd, colorBar, colorKey, colorKeyText;
+    private int colorAccent, colorChip, colorGlassStroke;
+    private boolean animEnabled = true;
+    private boolean glassEnabled = true;
+    private String lastSuggestionsSignature = null;
 
     private final Handler repeatHandler = new Handler(Looper.getMainLooper());
     private Runnable repeatDeleteRunnable;
@@ -114,6 +120,11 @@ public class SmartKeyboardService extends InputMethodService {
         TextView btnVoice = rootView.findViewById(R.id.btnVoice);
         btnVoice.setOnClickListener(v -> startVoiceInput());
 
+        for (TextView b : new TextView[]{btnAsk, btnTemplates, btnClipboard,
+                btnEmoji, btnVoice}) {
+            attachPressAnimation(b);
+        }
+
         applyTheme();
         renderKeyboard();
         updateSuggestions();
@@ -141,6 +152,13 @@ public class SmartKeyboardService extends InputMethodService {
     public void onWindowShown() {
         super.onWindowShown();
         windowShown = true;
+        // انزلاق خفيف من الأسفل عند الظهور
+        if (rootView != null && store != null && store.animationEnabled()) {
+            rootView.animate().cancel();
+            rootView.setAlpha(0.55f);
+            rootView.setTranslationY(dp(18));
+            rootView.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
         commitPendingVoiceText();
     }
 
@@ -148,6 +166,11 @@ public class SmartKeyboardService extends InputMethodService {
     public void onWindowHidden() {
         windowShown = false;
         stopRepeatDelete();
+        if (rootView != null) {
+            rootView.animate().cancel();
+            rootView.setAlpha(1f);
+            rootView.setTranslationY(0f);
+        }
         super.onWindowHidden();
     }
 
@@ -181,63 +204,181 @@ public class SmartKeyboardService extends InputMethodService {
     // ---------------------------------------------------------------- الثيمات
 
     private void applyTheme() {
+        animEnabled = store.animationEnabled();
+        glassEnabled = store.glassEnabled();
         String theme = store.theme();
         switch (theme) {
             case "light":
-                colorBg = Color.parseColor("#EEF1F6");
-                colorBar = Color.parseColor("#E2E8F0");
+                colorBg = Color.parseColor("#F2F5FA");
+                colorBgEnd = Color.parseColor("#D9E4F2");
+                colorBar = Color.parseColor("#E6EDF7");
                 colorKey = Color.parseColor("#FFFFFF");
                 colorKeyText = Color.parseColor("#111827");
-                colorAccent = Color.parseColor("#CBD5E1");
+                colorAccent = Color.parseColor("#C9D6E8");
                 colorChip = Color.parseColor("#FFFFFF");
+                colorGlassStroke = Color.parseColor("#5B7CA6");
                 break;
             case "emerald":
-                colorBg = Color.parseColor("#06231C");
+                colorBg = Color.parseColor("#052019");
+                colorBgEnd = Color.parseColor("#0B3D2E");
                 colorBar = Color.parseColor("#0A3228");
-                colorKey = Color.parseColor("#0E4034");
+                colorKey = Color.parseColor("#12503F");
                 colorKeyText = Color.parseColor("#ECFDF5");
-                colorAccent = Color.parseColor("#065F46");
-                colorChip = Color.parseColor("#115E4B");
+                colorAccent = Color.parseColor("#0B6B4F");
+                colorChip = Color.parseColor("#166B54");
+                colorGlassStroke = Color.parseColor("#A7F3D0");
                 break;
             case "violet":
-                colorBg = Color.parseColor("#1E1233");
+                colorBg = Color.parseColor("#190E2E");
+                colorBgEnd = Color.parseColor("#2E1B52");
                 colorBar = Color.parseColor("#2A1A47");
-                colorKey = Color.parseColor("#37225C");
+                colorKey = Color.parseColor("#412A6B");
                 colorKeyText = Color.parseColor("#F5F0FF");
-                colorAccent = Color.parseColor("#5B21B6");
-                colorChip = Color.parseColor("#452A75");
+                colorAccent = Color.parseColor("#6D28D9");
+                colorChip = Color.parseColor("#4E3280");
+                colorGlassStroke = Color.parseColor("#DDD6FE");
                 break;
             case "dark":
             default:
-                colorBg = Color.parseColor("#12161F");
+                colorBg = Color.parseColor("#0E1219");
+                colorBgEnd = Color.parseColor("#1C2638");
                 colorBar = Color.parseColor("#1A202E");
-                colorKey = Color.parseColor("#232B3A");
+                colorKey = Color.parseColor("#27334A");
                 colorKeyText = Color.parseColor("#F8FAFC");
-                colorAccent = Color.parseColor("#2A3447");
-                colorChip = Color.parseColor("#2A3447");
+                colorAccent = Color.parseColor("#33415C");
+                colorChip = Color.parseColor("#2E3B54");
+                colorGlassStroke = Color.parseColor("#CBD5E1");
                 break;
         }
+        lastSuggestionsSignature = null;
         if (rootView != null) {
-            rootView.setBackgroundColor(colorBg);
+            rootView.setBackground(glassEnabled
+                    ? gradient(colorBg, colorBgEnd, GradientDrawable.Orientation.TOP_BOTTOM)
+                    : solid(colorBg));
             View bar = rootView.findViewById(R.id.topBar);
-            if (bar != null) bar.setBackgroundColor(colorBar);
+            if (bar != null) {
+                bar.setBackground(glassEnabled
+                        ? glassDrawable(colorBar, 0)
+                        : solid(colorBar));
+            }
             int[] buttonIds = {R.id.btnAskMuse, R.id.btnTemplates, R.id.btnClipboard,
                     R.id.btnEmoji, R.id.btnVoice};
             for (int id : buttonIds) {
                 TextView b = rootView.findViewById(id);
                 if (b != null) {
-                    b.setBackground(rounded(colorChip));
+                    int radius = glassEnabled ? 15 : 8;
+                    b.setBackground(drawableFor(colorChip, radius));
+                    b.setTag(encodeTag(colorChip, radius));
                     b.setTextColor(colorKeyText);
                 }
             }
         }
     }
 
-    private GradientDrawable rounded(int color) {
+    // ------------------------------------------------------ الزجاج والحركة
+
+    private GradientDrawable solid(int color) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(dp(8));
         return d;
+    }
+
+    private GradientDrawable gradient(int from, int to,
+                                      GradientDrawable.Orientation orientation) {
+        return new GradientDrawable(orientation, new int[]{from, to});
+    }
+
+    /** زجاج محاكى: لمعة علوية، شفافية خفيفة، حدّ فاتح رفيع. دون blur حقيقي. */
+    private GradientDrawable glassDrawable(int base, int radiusDp) {
+        int top = withAlpha(blend(base, Color.WHITE, 0.20f), 242);
+        int bottom = withAlpha(base, 218);
+        GradientDrawable d = gradient(top, bottom,
+                GradientDrawable.Orientation.TOP_BOTTOM);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(Math.max(1, dp(1)), withAlpha(colorGlassStroke, 88));
+        return d;
+    }
+
+    private GradientDrawable drawableFor(int base, int radiusDp) {
+        if (glassEnabled) return glassDrawable(base, radiusDp);
+        GradientDrawable d = solid(base);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private int blend(int color, int overlay, float ratio) {
+        int r = Math.round(Color.red(color) * (1 - ratio) + Color.red(overlay) * ratio);
+        int g = Math.round(Color.green(color) * (1 - ratio) + Color.green(overlay) * ratio);
+        int b = Math.round(Color.blue(color) * (1 - ratio) + Color.blue(overlay) * ratio);
+        return Color.rgb(r, g, b);
+    }
+
+    /** نخزّن لون الأساس ونصف القطر في tag لإعادة الرسم عند الضغط. */
+    private long encodeTag(int color, int radiusDp) {
+        return ((long) radiusDp << 32) | (color & 0xFFFFFFFFL);
+    }
+
+    private void pressVisualDown(View v) {
+        if (!animEnabled) return;
+        Object tag = v.getTag();
+        if (tag instanceof Long) {
+            long packed = (Long) tag;
+            int base = (int) (packed & 0xFFFFFFFFL);
+            int radius = (int) (packed >> 32);
+            v.setBackground(drawableFor(blend(base, Color.WHITE, 0.22f), radius));
+        }
+        v.animate().cancel();
+        v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).start();
+        // حماية من بقاء المفتاح منكمشاً إن ضاع حدث الرفع
+        v.postDelayed(() -> pressVisualUp(v), 220);
+    }
+
+    private void pressVisualUp(View v) {
+        Object tag = v.getTag();
+        if (tag instanceof Long) {
+            long packed = (Long) tag;
+            int base = (int) (packed & 0xFFFFFFFFL);
+            int radius = (int) (packed >> 32);
+            v.setBackground(drawableFor(base, radius));
+        }
+        if (!animEnabled) {
+            v.setScaleX(1f);
+            v.setScaleY(1f);
+            return;
+        }
+        v.animate().cancel();
+        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+    }
+
+    /** أنيميشن ضغط لا يعيق النقر أو الضغط المطوّل: نعيد false دائماً. */
+    private void attachPressAnimation(View v) {
+        v.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressVisualDown(view);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pressVisualUp(view);
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        });
+    }
+
+    /** تلاشي وانزلاق قصير لحاوية المفاتيح عند تبديل التخطيط أو فتح لوحة. */
+    private void animateKeysIn() {
+        if (keysContainer == null || !animEnabled) return;
+        keysContainer.animate().cancel();
+        keysContainer.setAlpha(0.35f);
+        keysContainer.setTranslationY(dp(7));
+        keysContainer.animate().alpha(1f).translationY(0f).setDuration(150).start();
     }
 
     private int keyHeight() {
@@ -323,6 +464,7 @@ public class SmartKeyboardService extends InputMethodService {
             bottom.addView(makeActionKey("↵", 1.2f, v -> sendEnter()));
         }
         keysContainer.addView(bottom);
+        animateKeysIn();
     }
 
     private void applyOneHandPadding() {
@@ -364,7 +506,10 @@ public class SmartKeyboardService extends InputMethodService {
         key.setTextColor(colorKeyText);
         key.setTextSize(16);
         key.setGravity(Gravity.CENTER);
-        key.setBackground(rounded(accent ? colorAccent : colorKey));
+        int base = accent ? colorAccent : colorKey;
+        int radius = glassEnabled ? 12 : 8;
+        key.setBackground(drawableFor(base, radius));
+        key.setTag(encodeTag(base, radius));
         LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(0, dp(heightDp), weight);
         params.setMargins(dp(2), dp(2), dp(2), dp(2));
@@ -385,6 +530,7 @@ public class SmartKeyboardService extends InputMethodService {
             attachDeleteTouch(key);
             return key;
         }
+        attachPressAnimation(key);
         key.setOnClickListener(v -> {
             haptic(v);
             handleKey(label);
@@ -402,6 +548,7 @@ public class SmartKeyboardService extends InputMethodService {
 
     private TextView makeActionKey(String label, float weight, View.OnClickListener listener) {
         TextView key = baseKey(label, weight, keyHeight(), true);
+        attachPressAnimation(key);
         key.setOnClickListener(v -> {
             haptic(v);
             listener.onClick(v);
@@ -424,6 +571,7 @@ public class SmartKeyboardService extends InputMethodService {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     haptic(v);
+                    pressVisualDown(v);
                     downX[0] = event.getX();
                     wordDeleted[0] = false;
                     deleteOne();
@@ -439,6 +587,7 @@ public class SmartKeyboardService extends InputMethodService {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     stopRepeatDelete();
+                    pressVisualUp(v);
                     return true;
                 default:
                     return false;
@@ -474,6 +623,7 @@ public class SmartKeyboardService extends InputMethodService {
         key.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    pressVisualDown(v);
                     downX[0] = event.getX();
                     lastStepX[0] = event.getX();
                     swiped[0] = false;
@@ -488,12 +638,14 @@ public class SmartKeyboardService extends InputMethodService {
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
+                    pressVisualUp(v);
                     if (!swiped[0]) {
                         haptic(v);
                         commitSpace();
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    pressVisualUp(v);
                     return true;
                 default:
                     return false;
@@ -652,8 +804,11 @@ public class SmartKeyboardService extends InputMethodService {
 
     private void updateSuggestions() {
         if (suggestionsContainer == null) return;
-        suggestionsContainer.removeAllViews();
         if (privateMode) {
+            String signature = "private|" + store.theme() + "|" + glassEnabled;
+            if (signature.equals(lastSuggestionsSignature)) return;
+            lastSuggestionsSignature = signature;
+            suggestionsContainer.removeAllViews();
             suggestionsContainer.addView(makeChip("🔒 وضع خاص", null));
             return;
         }
@@ -676,10 +831,17 @@ public class SmartKeyboardService extends InputMethodService {
             }
         }
 
+        String signature = store.theme() + "|" + glassEnabled + "|" + animEnabled
+                + "|" + String.join("", suggestions);
+        if (signature.equals(lastSuggestionsSignature)) return;
+        lastSuggestionsSignature = signature;
+        suggestionsContainer.removeAllViews();
+
+        int index = 0;
         for (String suggestion : suggestions) {
-            if (suggestionsContainer.getChildCount() >= 8) break;
+            if (index >= 8) break;
             final String text = suggestion;
-            suggestionsContainer.addView(makeChip(text, v -> {
+            TextView chip = makeChip(text, v -> {
                 InputConnection ic = getCurrentInputConnection();
                 if (ic == null) return;
                 String prefix = currentWord();
@@ -688,7 +850,16 @@ public class SmartKeyboardService extends InputMethodService {
                 ic.commitText(text + " ", 1);
                 if (!privateMode && store.learningEnabled()) store.learn(text, prev);
                 updateSuggestions();
-            }));
+            });
+            suggestionsContainer.addView(chip);
+            if (animEnabled) {
+                chip.setAlpha(0f);
+                chip.setTranslationY(dp(5));
+                chip.animate().alpha(1f).translationY(0f)
+                        .setStartDelay(Math.min(index * 18L, 90L))
+                        .setDuration(120).start();
+            }
+            index++;
         }
     }
 
@@ -704,13 +875,18 @@ public class SmartKeyboardService extends InputMethodService {
         chip.setTextColor(colorKeyText);
         chip.setTextSize(14);
         chip.setGravity(Gravity.CENTER);
-        chip.setBackground(rounded(colorChip));
+        int radius = glassEnabled ? 15 : 8;
+        chip.setBackground(drawableFor(colorChip, radius));
+        chip.setTag(encodeTag(colorChip, radius));
         chip.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
         params.setMarginEnd(dp(6));
         chip.setLayoutParams(params);
-        if (listener != null) chip.setOnClickListener(listener);
+        if (listener != null) {
+            attachPressAnimation(chip);
+            chip.setOnClickListener(listener);
+        }
         return chip;
     }
 
@@ -736,6 +912,7 @@ public class SmartKeyboardService extends InputMethodService {
         item.setSingleLine(true);
         item.setEllipsize(TextUtils.TruncateAt.END);
         item.setTextSize(14);
+        attachPressAnimation(item);
         item.setOnClickListener(v -> {
             haptic(v);
             click.onClick(v);
@@ -764,6 +941,7 @@ public class SmartKeyboardService extends InputMethodService {
         bottom.addView(makeSpaceKey(4f));
         bottom.addView(makeKey("DEL", 1.4f, keyHeight(), true));
         keysContainer.addView(bottom);
+        animateKeysIn();
     }
 
     private void showTemplates() {
@@ -781,6 +959,7 @@ public class SmartKeyboardService extends InputMethodService {
                             "اكتب «" + e.getKey() + "» ثم مسافة", Toast.LENGTH_SHORT).show(),
                     null);
         }
+        animateKeysIn();
     }
 
     private String currentClipText() {
@@ -802,6 +981,7 @@ public class SmartKeyboardService extends InputMethodService {
         if (pinned.isEmpty() && history.isEmpty()) {
             addPanelItem("الحافظة فارغة — انسخ أي نص وسيظهر هنا",
                     v -> renderKeyboard(), null);
+            animateKeysIn();
             return;
         }
         for (String item : pinned) addClipboardItem(item, true);
@@ -813,6 +993,7 @@ public class SmartKeyboardService extends InputMethodService {
             renderKeyboard();
             Toast.makeText(this, "تم مسح الحافظة", Toast.LENGTH_SHORT).show();
         }, null);
+        animateKeysIn();
     }
 
     private void addClipboardItem(String item, boolean pinned) {
