@@ -56,4 +56,7 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     // ربط Google Drive (AuthorizationClient) — نطاق drive.appdata فقط
     implementation 'com.google.android.gms:play-services-auth:21.2.0'
+    // ترجمة محلية على الجهاز ML Kit + كشف اللغة (النص لا يغادر الهاتف)
+    implementation 'com.google.mlkit:translate:17.0.3'
+    implementation 'com.google.mlkit:language-id:17.0.6'
 }
