@@ -44,7 +44,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(scroll);
 
         addTitle("⌨️ الكيبورد الذكي");
-        addText("الإصدار 1.1.0 — كل الميزات محلية ومجانية، دون إنترنت ودون مفاتيح.");
+        addText("الإصدار 1.1.1 — كل الميزات محلية ومجانية، دون إنترنت ودون مفاتيح.");
 
         Button btnEnable = addButton("1. تفعيل الكيبورد في الإعدادات");
         btnEnable.setOnClickListener(v ->
@@ -92,6 +92,15 @@ public class MainActivity extends AppCompatActivity {
         addSwitch("التعلّم المحلي واقتراح الكلمات", store.learningEnabled(),
                 (v, checked) -> prefs.edit()
                         .putBoolean(LearningStore.KEY_LEARNING, checked).apply());
+
+        addSection("المظهر والحركة");
+        addSwitch("مظهر زجاجي", store.glassEnabled(),
+                (v, checked) -> prefs.edit()
+                        .putBoolean(LearningStore.KEY_GLASS, checked).apply());
+        addSwitch("أنيميشن خفيف", store.animationEnabled(),
+                (v, checked) -> prefs.edit()
+                        .putBoolean(LearningStore.KEY_ANIMATION, checked).apply());
+        addText("يسري التغيير عند ظهور الكيبورد التالي.");
 
         Button btnOneHand = addButton(oneHandLabel());
         btnOneHand.setOnClickListener(v -> {
