@@ -26,6 +26,8 @@ public class LearningStore {
     public static final String KEY_VIBRATION = "vibration";
     public static final String KEY_ONE_HAND = "one_hand";     // 0 إيقاف 1 يمين 2 يسار
     public static final String KEY_LEARNING = "learning";
+    public static final String KEY_ANIMATION = "animation";
+    public static final String KEY_GLASS = "glass";
     public static final String KEY_MUSE_EMAIL = "muse_email";
     public static final String KEY_PENDING_VOICE = "pending_voice_text";
 
@@ -70,6 +72,14 @@ public class LearningStore {
 
     public boolean learningEnabled() {
         return prefs.getBoolean(KEY_LEARNING, true);
+    }
+
+    public boolean animationEnabled() {
+        return prefs.getBoolean(KEY_ANIMATION, true);
+    }
+
+    public boolean glassEnabled() {
+        return prefs.getBoolean(KEY_GLASS, true);
     }
 
     public String museEmail() {
