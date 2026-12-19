@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+// توقيع ثابت اختياري من أسرار GitHub Actions حتى تُثبّت التحديثات فوق
+// النسخة السابقة دون حذف. إن غابت الأسرار يُستخدم توقيع التصحيح المؤقت.
+// لا يوجد أي مفتاح أو كلمة مرور داخل المستودع.
+def keystorePath = System.getenv("KEYSTORE_PATH")
+def hasReleaseKey = keystorePath != null && file(keystorePath).exists()
+
 android {
     namespace 'com.smartkeyboard.app'
     compileSdk 34
@@ -10,8 +16,32 @@ android {
         applicationId "com.smartkeyboard.app"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "1.1.1"
+        versionCode 4
+        versionName "1.2.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
+        }
+        release {
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 
     compileOptions {
@@ -24,4 +54,6 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.core:core:1.13.1'
+    // ربط Google Drive (AuthorizationClient) — نطاق drive.appdata فقط
+    implementation 'com.google.android.gms:play-services-auth:21.2.0'
 }
