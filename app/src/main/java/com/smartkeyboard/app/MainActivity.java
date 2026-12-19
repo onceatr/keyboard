@@ -188,6 +188,21 @@ public class MainActivity extends AppCompatActivity {
                 store.francoEnabled(),
                 (v, c) -> prefs.edit().putBoolean(LearningStore.KEY_FRANCO, c).apply());
 
+        addText("اتجاه الصفوف العربية:");
+        LinearLayout layoutRow = addRow();
+        addChoice(layoutRow, "قياسي 101 (ض يساراً، الحذف يميناً)",
+                !"mirrored".equals(store.arabicLayout()), () -> {
+                    prefs.edit().putString(LearningStore.KEY_ARABIC_LAYOUT,
+                            "standard101").apply();
+                    recreate();
+                });
+        addChoice(layoutRow, "معكوس (ض يميناً، الحذف يساراً)",
+                "mirrored".equals(store.arabicLayout()), () -> {
+                    prefs.edit().putString(LearningStore.KEY_ARABIC_LAYOUT,
+                            "mirrored").apply();
+                    recreate();
+                });
+
         addText("اللهجة في الاقتراحات:");
         LinearLayout dialectRow1 = addRow();
         LinearLayout dialectRow2 = addRow();
@@ -217,7 +232,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void sectionTools() {
         addSection("🧰 الأدوات والقوالب الخاصة");
-        addText("من زر «🧰 أدوات» داخل الكيبورد: حاسبة، لوحة تحرير ومؤشر، "
+        addText("من زر «🧰 أدوات» داخل الكيبورد: ترجمة محلية، حاسبة، لوحة تحرير ومؤشر، "
                 + "تشكيل، بحث إيموجي بالعربي، وتبديل اللهجة والستايل.");
 
         EditText templateTitle = new EditText(this);
@@ -259,6 +274,35 @@ public class MainActivity extends AppCompatActivity {
             shortcutKey.setText("");
             shortcutText.setText("");
             Toast.makeText(this, "أُضيف اختصارك ⭐", Toast.LENGTH_SHORT).show();
+        });
+
+        addSection("🌍 الترجمة المحلية");
+        addText("من «🧰 أدوات» داخل الكيبورد: ترجمة ML Kit تتم على هاتفك "
+                + "ولا يخرج النص لأي خادم. نموذج كل لغة (~30MB) يُنزَّل مرة واحدة "
+                + "من Google بموافقتك الصريحة عند أول استخدام، ثم يعمل دون إنترنت. "
+                + "اللغات: العربية، الإنجليزية، الأردية، الهندية، الفرنسية، "
+                + "الإسبانية، التركية، مع كشف لغة المصدر تلقائياً. "
+                + "لا ترجمة تلقائية، ولا عمل في حقول كلمات السر.");
+        Button btnDeleteModels = addButton("🗑 حذف نماذج الترجمة المنزلة");
+        btnDeleteModels.setOnClickListener(v -> {
+            com.google.mlkit.common.model.RemoteModelManager manager =
+                    com.google.mlkit.common.model.RemoteModelManager.getInstance();
+            manager.getDownloadedModels(
+                            com.google.mlkit.nl.translate.TranslateRemoteModel.class)
+                    .addOnSuccessListener(models -> {
+                        if (models.isEmpty()) {
+                            Toast.makeText(this, "لا نماذج منزلة",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        for (com.google.mlkit.nl.translate.TranslateRemoteModel m : models) {
+                            manager.deleteDownloadedModel(m);
+                        }
+                        Toast.makeText(this, "حُذفت نماذج الترجمة من الجهاز",
+                                Toast.LENGTH_LONG).show();
+                    })
+                    .addOnFailureListener(e -> Toast.makeText(this,
+                            "تعذّر حذف النماذج", Toast.LENGTH_SHORT).show());
         });
 
         addSection("✨ اسأل ميوز");
@@ -452,7 +496,10 @@ public class MainActivity extends AppCompatActivity {
                 + "• الحافظة لا تُقرأ إلا عند ضغط زرها، ولا تدخل التعلّم ولا النسخة السحابية.\n"
                 + "• حقول كلمات السر والبريد والهاتف تعمل بوضع خاص: لا تعلّم ولا اقتراحات.\n"
                 + "• التعلّم يتجاهل البريد والروابط والأرقام الطويلة ورموز OTP.\n"
-                + "• إذن الإنترنت لغرض واحد فقط: نسخة Drive الاختيارية المشفرة.");
+                + "• الترجمة محلية على الجهاز؛ تنزيل نموذج اللغة من Google "
+                + "مرة واحدة بموافقتك ولا يُرسل نصك لأي خادم.\n"
+                + "• إذن الإنترنت لغرضين فقط: نسخة Drive المشفرة الاختيارية، "
+                + "وتنزيل نموذج الترجمة بموافقتك.");
         Button btnClearLearned = addButton("مسح الكلمات والعبارات المتعلمة");
         btnClearLearned.setOnClickListener(v -> {
             store.clearLearned();
@@ -484,7 +531,8 @@ public class MainActivity extends AppCompatActivity {
                 + "• ضغطتا Shift = Caps Lock\n"
                 + "• اختصارات: «سلامم» أو «شكراا» ثم مسافة\n"
                 + "• الحافظة الذكية: رقم هاتف يعطيك اتصالاً وواتساب مباشرة\n"
-                + "• الترجمة المحلية ML Kit خيار لاحق مؤجل لحجم المكتبة");
+                + "• الاتجاه الافتراضي قياسي 101: ض يساراً والحذف أقصى اليمين، "
+                + "والمفاتيح كبيرة بخط عريض تُقرأ بلمحة");
     }
 
     // ----------------------------------------------------------- نتائج الأنشطة
