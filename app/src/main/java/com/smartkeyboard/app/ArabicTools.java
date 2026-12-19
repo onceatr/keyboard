@@ -188,7 +188,7 @@ public class ArabicTools {
                 case 'v': sb.append('ف'); break;
                 case 'g': sb.append('ج'); break;
                 case 'c': sb.append('ك'); break;
-                case 'x': sb.append('كس'); break;
+                case 'x': sb.append("كس"); break;
                 default: sb.append(c);
             }
         }
