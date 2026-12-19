@@ -33,6 +33,7 @@ public class LearningStore {
     public static final String KEY_MUSE_EMAIL = "muse_email";
     public static final String KEY_PENDING_VOICE = "pending_voice_text";
     public static final String KEY_DIALECT = "dialect";
+    public static final String KEY_ARABIC_LAYOUT = "arabic_layout"; // standard101/mirrored
     public static final String KEY_GLIDE = "glide_typing";
     public static final String KEY_FLICK = "flick_numbers";
     public static final String KEY_AUTOCORRECT = "autocorrect";
@@ -73,7 +74,7 @@ public class LearningStore {
     }
 
     public int keySize() {
-        return prefs.getInt(KEY_KEY_SIZE, 1);
+        return prefs.getInt(KEY_KEY_SIZE, 2); // الافتراضي كبير
     }
 
     public boolean numberRow() {
@@ -102,6 +103,11 @@ public class LearningStore {
 
     public String museEmail() {
         return prefs.getString(KEY_MUSE_EMAIL, "");
+    }
+
+    /** اتجاه الصفوف العربية: القياسي 101 افتراضياً (ض يساراً والحذف يميناً). */
+    public String arabicLayout() {
+        return prefs.getString(KEY_ARABIC_LAYOUT, "standard101");
     }
 
     public String dialect() {
@@ -326,6 +332,7 @@ public class LearningStore {
         settings.put(KEY_ANIMATION, animationEnabled());
         settings.put(KEY_GLASS, glassEnabled());
         settings.put(KEY_DIALECT, dialect());
+        settings.put(KEY_ARABIC_LAYOUT, arabicLayout());
         settings.put(KEY_GLIDE, glideEnabled());
         settings.put(KEY_FLICK, flickEnabled());
         settings.put(KEY_AUTOCORRECT, autocorrectEnabled());
@@ -349,7 +356,7 @@ public class LearningStore {
         SharedPreferences.Editor editor = prefs.edit();
         if (settings != null) {
             if (settings.has(KEY_THEME)) editor.putString(KEY_THEME, settings.optString(KEY_THEME, "dark"));
-            if (settings.has(KEY_KEY_SIZE)) editor.putInt(KEY_KEY_SIZE, settings.optInt(KEY_KEY_SIZE, 1));
+            if (settings.has(KEY_KEY_SIZE)) editor.putInt(KEY_KEY_SIZE, settings.optInt(KEY_KEY_SIZE, 2));
             if (settings.has(KEY_NUMBER_ROW)) editor.putBoolean(KEY_NUMBER_ROW, settings.optBoolean(KEY_NUMBER_ROW, true));
             if (settings.has(KEY_VIBRATION)) editor.putBoolean(KEY_VIBRATION, settings.optBoolean(KEY_VIBRATION, true));
             if (settings.has(KEY_ONE_HAND)) editor.putInt(KEY_ONE_HAND, settings.optInt(KEY_ONE_HAND, 0));
@@ -357,6 +364,7 @@ public class LearningStore {
             if (settings.has(KEY_ANIMATION)) editor.putBoolean(KEY_ANIMATION, settings.optBoolean(KEY_ANIMATION, true));
             if (settings.has(KEY_GLASS)) editor.putBoolean(KEY_GLASS, settings.optBoolean(KEY_GLASS, true));
             if (settings.has(KEY_DIALECT)) editor.putString(KEY_DIALECT, settings.optString(KEY_DIALECT, "فصحى"));
+            if (settings.has(KEY_ARABIC_LAYOUT)) editor.putString(KEY_ARABIC_LAYOUT, settings.optString(KEY_ARABIC_LAYOUT, "standard101"));
             if (settings.has(KEY_GLIDE)) editor.putBoolean(KEY_GLIDE, settings.optBoolean(KEY_GLIDE, true));
             if (settings.has(KEY_FLICK)) editor.putBoolean(KEY_FLICK, settings.optBoolean(KEY_FLICK, true));
             if (settings.has(KEY_AUTOCORRECT)) editor.putBoolean(KEY_AUTOCORRECT, settings.optBoolean(KEY_AUTOCORRECT, true));
