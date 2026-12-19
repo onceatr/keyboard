@@ -4,8 +4,13 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Handler;
@@ -23,8 +28,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * خدمة «الكيبورد الذكي» v1.1 — كل الميزات محلية ومجانية:
@@ -41,6 +49,13 @@ public class SmartKeyboardService extends InputMethodService {
 
     private Mode mode = Mode.ARABIC;
     private boolean shift = false;
+    private boolean capsLock = false;
+    private long lastShiftTime = 0;
+    private String lastCorrectionOriginal = null;
+    private String lastCorrectionApplied = null;
+    private String calculatorExpr = "";
+    // سجل مفاتيح الحروف الحالي لمطابقة الكتابة بالسحب Glide
+    private final Map<View, String> letterKeys = new HashMap<>();
     private boolean privateMode = false;
     private boolean windowShown = false;
     private boolean panelOpen = false;
@@ -49,7 +64,6 @@ public class SmartKeyboardService extends InputMethodService {
     private DictionaryEngine dictionary;
     private LearningStore store;
     private ClipboardManager clipboardManager;
-    private ClipboardManager.OnPrimaryClipChangedListener clipListener;
 
     private View rootView;
     private LinearLayout keysContainer;
@@ -69,26 +83,21 @@ public class SmartKeyboardService extends InputMethodService {
     @Override
     public void onCreate() {
         super.onCreate();
-        dictionary = new DictionaryEngine();
         store = new LearningStore(this);
+        dictionary = new DictionaryEngine(store.dialect());
         clipboardManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        clipListener = () -> {
-            // نسجّل الحافظة فقط أثناء ظهور الكيبورد وخارج الوضع الخاص
-            if (!windowShown || privateMode) return;
-            String text = currentClipText();
-            if (text != null) store.recordClipboard(text);
-        };
-        if (clipboardManager != null) {
-            clipboardManager.addPrimaryClipChangedListener(clipListener);
-        }
+        // خصوصية: لا قراءة تلقائية للحافظة أبداً؛ تُقرأ فقط عند ضغط زر الحافظة،
+        // ولا يدخل محتواها التعلّم ولا النسخة السحابية.
     }
 
     @Override
     public void onDestroy() {
-        if (clipboardManager != null && clipListener != null) {
-            clipboardManager.removePrimaryClipChangedListener(clipListener);
-        }
         stopRepeatDelete();
+        if (store != null) store.flushLearned();
+        letterKeys.clear();
+        rootView = null;
+        keysContainer = null;
+        suggestionsContainer = null;
         super.onDestroy();
     }
 
@@ -120,8 +129,11 @@ public class SmartKeyboardService extends InputMethodService {
         TextView btnVoice = rootView.findViewById(R.id.btnVoice);
         btnVoice.setOnClickListener(v -> startVoiceInput());
 
+        TextView btnTools = rootView.findViewById(R.id.btnTools);
+        btnTools.setOnClickListener(v -> showTools());
+
         for (TextView b : new TextView[]{btnAsk, btnTemplates, btnClipboard,
-                btnEmoji, btnVoice}) {
+                btnEmoji, btnVoice, btnTools}) {
             attachPressAnimation(b);
         }
 
@@ -141,6 +153,7 @@ public class SmartKeyboardService extends InputMethodService {
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
         privateMode = isPrivateField(info);
+        dictionary = new DictionaryEngine(store.dialect());
         if (keysContainer != null) {
             applyTheme();
             renderKeyboard();
@@ -166,6 +179,7 @@ public class SmartKeyboardService extends InputMethodService {
     public void onWindowHidden() {
         windowShown = false;
         stopRepeatDelete();
+        if (store != null) store.flushLearned();
         if (rootView != null) {
             rootView.animate().cancel();
             rootView.setAlpha(1f);
@@ -196,9 +210,13 @@ public class SmartKeyboardService extends InputMethodService {
                         || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
                 || (klass == InputType.TYPE_CLASS_NUMBER
                         && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        boolean sensitiveVariation =
+                variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                || klass == InputType.TYPE_CLASS_PHONE;
         boolean noLearning = (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
         boolean noSuggestions = (type & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0;
-        return password || noLearning || noSuggestions;
+        return password || sensitiveVariation || noLearning || noSuggestions;
     }
 
     // ---------------------------------------------------------------- الثيمات
@@ -238,6 +256,46 @@ public class SmartKeyboardService extends InputMethodService {
                 colorChip = Color.parseColor("#4E3280");
                 colorGlassStroke = Color.parseColor("#DDD6FE");
                 break;
+            case "neon": // زجاجي نيون — ستايل المختبر أ
+                colorBg = Color.parseColor("#070B1E");
+                colorBgEnd = Color.parseColor("#14224D");
+                colorBar = Color.parseColor("#101A3D");
+                colorKey = Color.parseColor("#1D2C5E");
+                colorKeyText = Color.parseColor("#E0F2FE");
+                colorAccent = Color.parseColor("#0369A1");
+                colorChip = Color.parseColor("#164E7E");
+                colorGlassStroke = Color.parseColor("#38BDF8");
+                break;
+            case "simple": // بسيط فاتح نظيف — ستايل المختبر ب
+                colorBg = Color.parseColor("#F8FAFC");
+                colorBgEnd = Color.parseColor("#EEF2F7");
+                colorBar = Color.parseColor("#FFFFFF");
+                colorKey = Color.parseColor("#FFFFFF");
+                colorKeyText = Color.parseColor("#0F172A");
+                colorAccent = Color.parseColor("#E2E8F0");
+                colorChip = Color.parseColor("#F1F5F9");
+                colorGlassStroke = Color.parseColor("#94A3B8");
+                break;
+            case "neumorph": // نيومورفيك ناعم — ستايل المختبر ج
+                colorBg = Color.parseColor("#E6EAF2");
+                colorBgEnd = Color.parseColor("#D8DEEA");
+                colorBar = Color.parseColor("#E2E7F0");
+                colorKey = Color.parseColor("#E9EDF5");
+                colorKeyText = Color.parseColor("#334155");
+                colorAccent = Color.parseColor("#CBD5E1");
+                colorChip = Color.parseColor("#EDF1F8");
+                colorGlassStroke = Color.parseColor("#FFFFFF");
+                break;
+            case "gold": // عربي فاخر ذهبي — ستايل المختبر د
+                colorBg = Color.parseColor("#14100A");
+                colorBgEnd = Color.parseColor("#2A2114");
+                colorBar = Color.parseColor("#241C10");
+                colorKey = Color.parseColor("#382C18");
+                colorKeyText = Color.parseColor("#FDE68A");
+                colorAccent = Color.parseColor("#92400E");
+                colorChip = Color.parseColor("#45351C");
+                colorGlassStroke = Color.parseColor("#F59E0B");
+                break;
             case "dark":
             default:
                 colorBg = Color.parseColor("#0E1219");
@@ -252,9 +310,14 @@ public class SmartKeyboardService extends InputMethodService {
         }
         lastSuggestionsSignature = null;
         if (rootView != null) {
-            rootView.setBackground(glassEnabled
-                    ? gradient(colorBg, colorBgEnd, GradientDrawable.Orientation.TOP_BOTTOM)
-                    : solid(colorBg));
+            android.graphics.drawable.Drawable photoBg = photoBackground();
+            if (photoBg != null) {
+                rootView.setBackground(photoBg);
+            } else {
+                rootView.setBackground(glassEnabled
+                        ? gradient(colorBg, colorBgEnd, GradientDrawable.Orientation.TOP_BOTTOM)
+                        : solid(colorBg));
+            }
             View bar = rootView.findViewById(R.id.topBar);
             if (bar != null) {
                 bar.setBackground(glassEnabled
@@ -262,7 +325,7 @@ public class SmartKeyboardService extends InputMethodService {
                         : solid(colorBar));
             }
             int[] buttonIds = {R.id.btnAskMuse, R.id.btnTemplates, R.id.btnClipboard,
-                    R.id.btnEmoji, R.id.btnVoice};
+                    R.id.btnEmoji, R.id.btnVoice, R.id.btnTools};
             for (int id : buttonIds) {
                 TextView b = rootView.findViewById(id);
                 if (b != null) {
@@ -272,6 +335,31 @@ public class SmartKeyboardService extends InputMethodService {
                     b.setTextColor(colorKeyText);
                 }
             }
+        }
+    }
+
+    /** ثيم من صورة يختارها المستخدم: خلفية مصغّرة مع طبقة تعتيم للقراءة. */
+    private android.graphics.drawable.Drawable photoBackground() {
+        String path = store.photoThemePath();
+        if (path == null || path.isEmpty()) return null;
+        File file = new File(path);
+        if (!file.exists()) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 720) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeFile(path, opts);
+            if (bitmap == null) return null;
+            BitmapDrawable image = new BitmapDrawable(getResources(), bitmap);
+            image.setGravity(Gravity.FILL);
+            GradientDrawable dim = solid(withAlpha(Color.BLACK, 120));
+            return new LayerDrawable(new android.graphics.drawable.Drawable[]{image, dim});
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -394,6 +482,7 @@ public class SmartKeyboardService extends InputMethodService {
     private void renderKeyboard() {
         if (keysContainer == null) return;
         panelOpen = false;
+        letterKeys.clear();
         keysContainer.removeAllViews();
         applyOneHandPadding();
 
@@ -452,11 +541,13 @@ public class SmartKeyboardService extends InputMethodService {
             bottom.addView(makeActionKey(mode == Mode.SYMBOLS ? "ABC" : "123", 1.2f, v -> {
                 mode = (mode == Mode.SYMBOLS) ? Mode.ARABIC : Mode.SYMBOLS;
                 shift = false;
+                capsLock = false;
                 renderKeyboard();
             }));
             bottom.addView(makeActionKey("🌐", 1f, v -> {
                 mode = (mode == Mode.ARABIC) ? Mode.ENGLISH : Mode.ARABIC;
                 shift = false;
+                capsLock = false;
                 renderKeyboard();
             }));
             bottom.addView(makeSpaceKey(4f));
@@ -523,14 +614,85 @@ public class SmartKeyboardService extends InputMethodService {
         }
     }
 
-    /** مفتاح حرف/رقم/رمز عادي مع بدائل بالضغط المطوّل. */
+    /** مفتاح حرف/رقم/رمز: نقر، بدائل مطوّلة، Flick لأسفل، وكتابة بالسحب Glide. */
     private TextView makeKey(String label, float weight, int heightDp, boolean accent) {
         TextView key = baseKey(displayLabel(label), weight, heightDp, accent);
         if ("DEL".equals(label)) {
             attachDeleteTouch(key);
             return key;
         }
-        attachPressAnimation(key);
+        if (label.length() <= 2 && !accent) {
+            letterKeys.put(key, label);
+        }
+        final float[] downX = new float[1];
+        final float[] downY = new float[1];
+        final boolean[] consumed = new boolean[1];
+        final List<String> glidePath = new ArrayList<>();
+        key.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressVisualDown(v);
+                    downX[0] = event.getRawX();
+                    downY[0] = event.getRawY();
+                    consumed[0] = false;
+                    glidePath.clear();
+                    glidePath.add(label);
+                    return false;
+                case MotionEvent.ACTION_MOVE: {
+                    if (consumed[0]) return true;
+                    float dx = event.getRawX() - downX[0];
+                    float dy = event.getRawY() - downY[0];
+                    // Flick لأسفل: رقم/رمز الصف العلوي دون تبديل التخطيط
+                    if (store.flickEnabled() && dy > dp(38)
+                            && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                        String flick = KeyboardLayouts.flickFor(label);
+                        if (flick != null) {
+                            consumed[0] = true;
+                            pressVisualUp(v);
+                            haptic(v);
+                            commit(flick);
+                            return true;
+                        }
+                    }
+                    // Glide: تتبّع المفاتيح التي يمر عليها الإصبع
+                    if (store.glideEnabled() && !panelOpen
+                            && (mode == Mode.ARABIC || mode == Mode.ENGLISH)
+                            && Math.hypot(dx, dy) > dp(24)) {
+                        String under = keyUnderFinger(event.getRawX(), event.getRawY());
+                        if (under != null
+                                && (glidePath.isEmpty()
+                                || !under.equals(glidePath.get(glidePath.size() - 1)))) {
+                            glidePath.add(under);
+                        }
+                        if (glidePath.size() >= 3) return true;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_UP:
+                    pressVisualUp(v);
+                    if (consumed[0]) return true;
+                    if (store.glideEnabled() && glidePath.size() >= 3) {
+                        String word = dictionary.glideMatch(glidePath);
+                        glidePath.clear();
+                        if (word != null) {
+                            haptic(v);
+                            if (!privateMode && store.learningEnabled()) {
+                                store.learn(word, previousWord(""));
+                            }
+                            commit(word + " ");
+                            return true;
+                        }
+                        return true; // سحب بلا مطابقة: لا نكتب حرفاً بالخطأ
+                    }
+                    return false;
+                case MotionEvent.ACTION_CANCEL:
+                    pressVisualUp(v);
+                    glidePath.clear();
+                    return false;
+                default:
+                    return false;
+            }
+        });
         key.setOnClickListener(v -> {
             haptic(v);
             handleKey(label);
@@ -538,12 +700,25 @@ public class SmartKeyboardService extends InputMethodService {
         String[] alternatives = KeyboardLayouts.alternativesFor(label);
         if (alternatives != null && alternatives.length > 0) {
             key.setOnLongClickListener(v -> {
+                if (glidePath.size() >= 3) return true;
                 haptic(v);
                 showAlternatives(label, alternatives);
                 return true;
             });
         }
         return key;
+    }
+
+    /** اسم المفتاح الحرفي تحت إحداثيات الشاشة، أو null. */
+    private String keyUnderFinger(float rawX, float rawY) {
+        Rect rect = new Rect();
+        for (Map.Entry<View, String> e : letterKeys.entrySet()) {
+            View view = e.getKey();
+            if (!view.isShown()) continue;
+            view.getGlobalVisibleRect(rect);
+            if (rect.contains((int) rawX, (int) rawY)) return e.getValue();
+        }
+        return null;
     }
 
     private TextView makeActionKey(String label, float weight, View.OnClickListener listener) {
@@ -558,8 +733,10 @@ public class SmartKeyboardService extends InputMethodService {
 
     private String displayLabel(String key) {
         if ("DEL".equals(key)) return "⌫";
-        if ("SHIFT".equals(key)) return shift ? "⬆" : "⇧";
-        if (mode == Mode.ENGLISH && shift && key.length() == 1) return key.toUpperCase();
+        if ("SHIFT".equals(key)) return capsLock ? "⇪" : (shift ? "⬆" : "⇧");
+        if (mode == Mode.ENGLISH && (shift || capsLock) && key.length() == 1) {
+            return key.toUpperCase();
+        }
         return key;
     }
 
@@ -668,15 +845,25 @@ public class SmartKeyboardService extends InputMethodService {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
         if ("SHIFT".equals(key)) {
-            shift = !shift;
+            long now = System.currentTimeMillis();
+            if (now - lastShiftTime < 400) {
+                capsLock = !capsLock; // ضغطتان = Caps Lock
+                shift = false;
+            } else {
+                shift = !shift;
+                if (capsLock) capsLock = false;
+            }
+            lastShiftTime = now;
             renderKeyboard();
             return;
         }
         String text = key;
-        if (mode == Mode.ENGLISH && shift && key.length() == 1) {
+        if (mode == Mode.ENGLISH && (shift || capsLock) && key.length() == 1) {
             text = key.toUpperCase();
-            shift = false;
-            renderKeyboard();
+            if (shift && !capsLock) {
+                shift = false;
+                renderKeyboard();
+            }
         }
         commit(text);
     }
@@ -688,18 +875,52 @@ public class SmartKeyboardService extends InputMethodService {
         updateSuggestions();
     }
 
+    private long now0() {
+        return System.currentTimeMillis();
+    }
+
     private void commitSpace() {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return;
 
         String word = currentWord();
-        // اختصارات نصية: استبدال المفتاح بالنص الكامل
-        String expansion = KeyboardLayouts.SHORTCUTS.get(word);
-        if (expansion != null) {
+        // اختصارات نصية (مدمجة + خاصة بالمستخدم): استبدال المفتاح بالنص الكامل
+        String expansion = store.customShortcuts().get(word);
+        if (expansion == null) expansion = KeyboardLayouts.SHORTCUTS.get(word);
+        if (expansion != null && !expansion.isEmpty()) {
             ic.deleteSurroundingText(word.length(), 0);
             ic.commitText(expansion + " ", 1);
             updateSuggestions();
             return;
+        }
+        // فرانكو: كلمة إنجليزية معروفة تتحول لعربية عند المسافة
+        if (store.francoEnabled() && mode == Mode.ENGLISH && !privateMode) {
+            String arabic = ArabicTools.francoToArabic(word);
+            boolean knownFranco = arabic != null && word.length() >= 3
+                    && arabic.length() >= 2
+                    && !dictionary.isKnown(word.toLowerCase(java.util.Locale.ROOT));
+            if (knownFranco) {
+                ic.deleteSurroundingText(word.length(), 0);
+                ic.commitText(arabic + " ", 1);
+                lastCorrectionOriginal = word;
+                lastCorrectionApplied = arabic;
+                updateSuggestions();
+                return;
+            }
+        }
+        // تصحيح تلقائي عند المسافة مع إمكانية التراجع من شريط الاقتراحات
+        if (store.autocorrectEnabled() && !privateMode && word.length() >= 2) {
+            String corrected = dictionary.correct(word);
+            if (corrected != null && !corrected.equals(word)) {
+                ic.deleteSurroundingText(word.length(), 0);
+                ic.commitText(corrected + " ", 1);
+                lastCorrectionOriginal = word;
+                lastCorrectionApplied = corrected;
+                learnCurrentWord(corrected);
+                lastSpaceTime = now0();
+                updateSuggestions();
+                return;
+            }
         }
 
         // مسافتان متتاليتان = نقطة ومسافة
@@ -815,6 +1036,13 @@ public class SmartKeyboardService extends InputMethodService {
 
         String word = currentWord();
         List<String> suggestions = new ArrayList<>();
+        if (lastCorrectionOriginal != null && word.isEmpty()) {
+            suggestions.add("↩ تراجع: " + lastCorrectionOriginal);
+        }
+        if (store.francoEnabled() && mode == Mode.ENGLISH && word.length() >= 2) {
+            String arabic = ArabicTools.francoToArabic(word);
+            if (arabic != null) suggestions.add(arabic);
+        }
         if (!word.isEmpty()) {
             if (store.learningEnabled()) {
                 addAllUnique(suggestions, store.learnedSuggestions(word, 4));
@@ -832,6 +1060,7 @@ public class SmartKeyboardService extends InputMethodService {
         }
 
         String signature = store.theme() + "|" + glassEnabled + "|" + animEnabled
+                + "|" + (lastCorrectionOriginal == null ? "" : lastCorrectionOriginal)
                 + "|" + String.join("", suggestions);
         if (signature.equals(lastSuggestionsSignature)) return;
         lastSuggestionsSignature = signature;
@@ -844,6 +1073,24 @@ public class SmartKeyboardService extends InputMethodService {
             TextView chip = makeChip(text, v -> {
                 InputConnection ic = getCurrentInputConnection();
                 if (ic == null) return;
+                if (text.startsWith("↩ تراجع: ") && lastCorrectionApplied != null) {
+                    // استرجاع الكلمة الأصلية قبل التصحيح/التحويل إن كان المؤشر بعدها
+                    String before = textBeforeCursor(lastCorrectionApplied.length() + 1);
+                    if (!before.endsWith(lastCorrectionApplied + " ")) {
+                        lastCorrectionOriginal = null;
+                        lastCorrectionApplied = null;
+                        lastSuggestionsSignature = null;
+                        updateSuggestions();
+                        return;
+                    }
+                    ic.deleteSurroundingText(lastCorrectionApplied.length() + 1, 0);
+                    ic.commitText(lastCorrectionOriginal + " ", 1);
+                    lastCorrectionOriginal = null;
+                    lastCorrectionApplied = null;
+                    lastSuggestionsSignature = null;
+                    updateSuggestions();
+                    return;
+                }
                 String prefix = currentWord();
                 String prev = previousWord(prefix);
                 if (!prefix.isEmpty()) ic.deleteSurroundingText(prefix.length(), 0);
@@ -894,6 +1141,7 @@ public class SmartKeyboardService extends InputMethodService {
 
     private void openPanel(String title) {
         panelOpen = true;
+        letterKeys.clear();
         keysContainer.removeAllViews();
         applyOneHandPadding();
         LinearLayout header = newRow();
@@ -946,6 +1194,19 @@ public class SmartKeyboardService extends InputMethodService {
 
     private void showTemplates() {
         openPanel("📋 قوالب واختصارات");
+        for (String[] template : store.customTemplates()) {
+            final String text = template[1];
+            addPanelItem("⭐ " + template[0] + " — " + text, v -> {
+                commit(text + " ");
+                renderKeyboard();
+            }, null);
+        }
+        for (java.util.Map.Entry<String, String> e : store.customShortcuts().entrySet()) {
+            addPanelItem("⭐ اختصارك: اكتب «" + e.getKey() + "» ثم مسافة ← " + e.getValue(),
+                    v -> Toast.makeText(this,
+                            "اكتب «" + e.getKey() + "» ثم مسافة", Toast.LENGTH_SHORT).show(),
+                    null);
+        }
         for (String[] template : KeyboardLayouts.TEMPLATES) {
             final String text = template[1];
             addPanelItem(template[0] + " — " + text, v -> {
@@ -1008,6 +1269,286 @@ public class SmartKeyboardService extends InputMethodService {
             showClipboard();
             return true;
         });
+        // حافظة ذكية: إجراءات مباشرة للأرقام والروابط والبريد
+        String phone = ArabicTools.detectPhone(text);
+        if (phone != null) {
+            LinearLayout actions = newRow();
+            actions.addView(makeActionKey("📞 اتصال " + phone, 1f, v -> {
+                Intent call = new Intent(Intent.ACTION_DIAL,
+                        Uri.parse("tel:" + phone));
+                call.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(call); } catch (Exception ignored) { }
+            }));
+            String waNumber = phone.replace("+", "");
+            actions.addView(makeActionKey("💬 واتساب", 1f, v -> {
+                Intent wa = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://wa.me/" + waNumber));
+                wa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(wa); } catch (Exception ignored) { }
+            }));
+            keysContainer.addView(actions);
+        } else if (ArabicTools.isUrl(text)) {
+            String url = text.trim().startsWith("www.")
+                    ? "https://" + text.trim() : text.trim();
+            addPanelItem("🌐 فتح الرابط", v -> {
+                Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(open); } catch (Exception ignored) { }
+            }, null);
+        } else if (ArabicTools.isEmail(text)) {
+            addPanelItem("✉️ مراسلة " + text.trim(), v -> {
+                Intent mail = new Intent(Intent.ACTION_SENDTO,
+                        Uri.parse("mailto:" + text.trim()));
+                mail.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(mail); } catch (Exception ignored) { }
+            }, null);
+        }
+    }
+
+    // ------------------------------------------------------------- لوحة الأدوات
+
+    private void showTools() {
+        openPanel("🧰 أدوات الكيبورد");
+        addPanelItem("🧮 حاسبة داخل الكيبورد", v -> showCalculator(), null);
+        addPanelItem("✏️ لوحة تحرير ومؤشر", v -> showEditPanel(), null);
+        addPanelItem("ً تشكيل وعبارات مشكولة", v -> showTashkeel(), null);
+        addPanelItem("😀 بحث إيموجي بالعربي وفئات", v -> showEmojiSearch(), null);
+        addPanelItem("🗣 اللهجة الحالية: " + store.dialect() + " (اضغط للتبديل)", v -> {
+            String[] dialects = ArabicTools.DIALECTS;
+            int idx = 0;
+            for (int i = 0; i < dialects.length; i++) {
+                if (dialects[i].equals(store.dialect())) idx = i;
+            }
+            String next = dialects[(idx + 1) % dialects.length];
+            store.prefs().edit().putString(LearningStore.KEY_DIALECT, next).apply();
+            dictionary = new DictionaryEngine(next);
+            Toast.makeText(this, "اللهجة: " + next, Toast.LENGTH_SHORT).show();
+            showTools();
+        }, null);
+        addPanelItem("🎨 الستايل الحالي: " + styleName(store.theme()) + " (اضغط للتبديل)", v -> {
+            String[] styles = {"neon", "simple", "neumorph", "gold",
+                    "dark", "light", "emerald", "violet"};
+            int idx = 0;
+            for (int i = 0; i < styles.length; i++) {
+                if (styles[i].equals(store.theme())) idx = i;
+            }
+            String next = styles[(idx + 1) % styles.length];
+            store.prefs().edit().putString(LearningStore.KEY_THEME, next).apply();
+            applyTheme();
+            showTools();
+        }, null);
+        animateKeysIn();
+    }
+
+    private String styleName(String theme) {
+        switch (theme) {
+            case "neon": return "زجاجي نيون";
+            case "simple": return "بسيط فاتح";
+            case "neumorph": return "نيومورفيك";
+            case "gold": return "عربي فاخر ذهبي";
+            case "light": return "فاتح";
+            case "emerald": return "زمردي";
+            case "violet": return "بنفسجي";
+            default: return "داكن";
+        }
+    }
+
+    // ---------------------------------------------------------------- الحاسبة
+
+    private void showCalculator() {
+        openPanel("🧮 الحاسبة");
+        TextView display = baseKey(calculatorExpr.isEmpty() ? "0" : calculatorExpr,
+                1f, 48, false);
+        display.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+        display.setPadding(dp(14), 0, dp(14), 0);
+        display.setTextSize(20);
+        LinearLayout displayRow = newRow();
+        displayRow.addView(display);
+        keysContainer.addView(displayRow);
+
+        String[][] pad = {
+                {"7", "8", "9", "÷"},
+                {"4", "5", "6", "×"},
+                {"1", "2", "3", "−"},
+                {"0", ".", "%", "+"},
+                {"(", ")", "⌫", "="}
+        };
+        for (String[] row : pad) {
+            LinearLayout rowLayout = newRow();
+            for (String label : row) {
+                final String key = label;
+                rowLayout.addView(makeActionKey(key, 1f, v -> {
+                    if ("⌫".equals(key)) {
+                        if (!calculatorExpr.isEmpty()) {
+                            calculatorExpr = calculatorExpr.substring(
+                                    0, calculatorExpr.length() - 1);
+                        }
+                    } else if ("=".equals(key)) {
+                        double result = ArabicTools.calculate(calculatorExpr);
+                        calculatorExpr = ArabicTools.formatNumber(result);
+                    } else {
+                        calculatorExpr += key;
+                    }
+                    showCalculator();
+                }));
+            }
+            keysContainer.addView(rowLayout);
+        }
+        LinearLayout actions = newRow();
+        actions.addView(makeActionKey("إدراج النتيجة", 2f, v -> {
+            double result = ArabicTools.calculate(calculatorExpr);
+            String text = Double.isNaN(result) ? calculatorExpr
+                    : ArabicTools.formatNumber(result);
+            if (!text.isEmpty() && !"خطأ".equals(text)) commit(text);
+            calculatorExpr = "";
+            renderKeyboard();
+        }));
+        actions.addView(makeActionKey("مسح", 1f, v -> {
+            calculatorExpr = "";
+            showCalculator();
+        }));
+        keysContainer.addView(actions);
+        animateKeysIn();
+    }
+
+    // ---------------------------------------------------------- لوحة التحرير
+
+    private void showEditPanel() {
+        openPanel("✏️ تحرير ومؤشر");
+        LinearLayout arrows = newRow();
+        arrows.addView(makeActionKey("⏮ بداية", 1f, v -> sendKey(KeyEvent.KEYCODE_MOVE_HOME)));
+        arrows.addView(makeActionKey("◀", 1f, v -> moveCursor(-1)));
+        arrows.addView(makeActionKey("▶", 1f, v -> moveCursor(1)));
+        arrows.addView(makeActionKey("نهاية ⏭", 1f, v -> sendKey(KeyEvent.KEYCODE_MOVE_END)));
+        keysContainer.addView(arrows);
+        LinearLayout words = newRow();
+        words.addView(makeActionKey("كلمة ◀", 1f, v -> moveWord(-1)));
+        words.addView(makeActionKey("كلمة ▶", 1f, v -> moveWord(1)));
+        words.addView(makeActionKey("حذف كلمة", 1f, v -> deleteWord()));
+        words.addView(makeActionKey("⌫", 1f, v -> deleteOne()));
+        keysContainer.addView(words);
+        LinearLayout edit = newRow();
+        edit.addView(makeActionKey("تحديد الكل", 1f, v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.performContextMenuAction(android.R.id.selectAll);
+        }));
+        edit.addView(makeActionKey("نسخ", 1f, v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.performContextMenuAction(android.R.id.copy);
+        }));
+        edit.addView(makeActionKey("قص", 1f, v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.performContextMenuAction(android.R.id.cut);
+        }));
+        edit.addView(makeActionKey("لصق", 1f, v -> {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.performContextMenuAction(android.R.id.paste);
+        }));
+        keysContainer.addView(edit);
+        animateKeysIn();
+    }
+
+    private void sendKey(int code) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        ic.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+    }
+
+    private void moveWord(int direction) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+        int code = direction > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+        ic.sendKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, meta));
+        ic.sendKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_UP, code, 0, meta));
+    }
+
+    // ---------------------------------------------------------------- التشكيل
+
+    private void showTashkeel() {
+        openPanel("ً تشكيل — اضغط العلامة بعد الحرف");
+        LinearLayout row = newRow();
+        int count = 0;
+        for (String[] mark : ArabicTools.DIACRITICS) {
+            final String symbol = mark[0];
+            row.addView(makeActionKey("◌" + symbol, 1f, v -> commit(symbol)));
+            count++;
+            if (count % 6 == 0) {
+                keysContainer.addView(row);
+                row = newRow();
+            }
+        }
+        if (count % 6 != 0) keysContainer.addView(row);
+        for (String[] phrase : ArabicTools.VOCALIZED) {
+            final String text = phrase[1];
+            addPanelItem(phrase[0] + " — " + text, v -> {
+                commit(text + " ");
+                renderKeyboard();
+            }, null);
+        }
+        animateKeysIn();
+    }
+
+    // ------------------------------------------------------------ بحث الإيموجي
+
+    private void showEmojiSearch() {
+        String word = currentWord();
+        List<String[]> results = ArabicTools.searchEmoji(word);
+        openPanel(word.isEmpty() ? "😀 إيموجي — فئات"
+                : "😀 نتائج «" + word + "»");
+        if (!word.isEmpty() && !results.isEmpty()) {
+            addEmojiGrid(results, true);
+        } else {
+            if (!word.isEmpty()) {
+                addPanelItem("لا نتائج لـ«" + word + "» — جرّب: قلب، قهوة، ضحك، مسجد",
+                        v -> showEmojiSearch(), null);
+            }
+            for (String category : ArabicTools.EMOJI_CATEGORIES.keySet()) {
+                final String cat = category;
+                addPanelItem("📂 " + cat, v -> showEmojiCategory(cat), null);
+            }
+            addPanelItem("💡 اكتب كلمة في النص ثم افتح البحث: مثال «قلب»",
+                    v -> renderKeyboard(), null);
+        }
+        animateKeysIn();
+    }
+
+    private void showEmojiCategory(String category) {
+        openPanel("😀 " + category);
+        String[][] items = ArabicTools.EMOJI_CATEGORIES.get(category);
+        List<String[]> list = new ArrayList<>();
+        if (items != null) {
+            for (String[] item : items) list.add(item);
+        }
+        addEmojiGrid(list, false);
+        animateKeysIn();
+    }
+
+    private void addEmojiGrid(List<String[]> items, boolean replaceWord) {
+        LinearLayout row = newRow();
+        int count = 0;
+        for (String[] item : items) {
+            final String emoji = item[1];
+            TextView key = makeActionKey(emoji, 1f, v -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (ic == null) return;
+                if (replaceWord) {
+                    String prefix = currentWord();
+                    if (!prefix.isEmpty()) ic.deleteSurroundingText(prefix.length(), 0);
+                }
+                ic.commitText(emoji, 1);
+                updateSuggestions();
+            });
+            key.setTextSize(20);
+            row.addView(key);
+            count++;
+            if (count % 8 == 0) {
+                keysContainer.addView(row);
+                row = newRow();
+            }
+        }
+        if (count % 8 != 0) keysContainer.addView(row);
     }
 
     // ------------------------------------------------------------- اسأل ميوز
