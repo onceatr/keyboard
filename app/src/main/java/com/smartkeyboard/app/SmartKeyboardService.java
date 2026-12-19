@@ -469,11 +469,12 @@ public class SmartKeyboardService extends InputMethodService {
         keysContainer.animate().alpha(1f).translationY(0f).setDuration(150).start();
     }
 
+    /** ارتفاع المفتاح dp: الافتراضي كبير 68 (كان المتوسط 52) لقراءة بلمحة. */
     private int keyHeight() {
         switch (store.keySize()) {
-            case 0: return 46;
-            case 2: return 58;
-            default: return 52;
+            case 0: return 56;
+            case 1: return 62;
+            default: return 68;
         }
     }
 
@@ -489,7 +490,7 @@ public class SmartKeyboardService extends InputMethodService {
         if (mode != Mode.EMOJI && store.numberRow()) {
             LinearLayout numRow = newRow();
             for (String n : KeyboardLayouts.NUMBER_ROW) {
-                numRow.addView(makeKey(n, 1f, keyHeight() - 14, false));
+                numRow.addView(makeKey(n, 1f, keyHeight() - 10, false));
             }
             keysContainer.addView(numRow);
         }
@@ -509,20 +510,32 @@ public class SmartKeyboardService extends InputMethodService {
             case ARABIC:
             default:
                 rows = KeyboardLayouts.ARABIC_ROWS;
-                // الاتجاه المعتاد: ض أقصى اليمين، د والحذف أقصى اليسار
-                reverseRows = true;
+                // الافتراضي القياسي 101: ض يساراً، د يميناً، الحذف أقصى يمين
+                // الصف العلوي. خيار «معكوس» في الإعدادات يعكس الصفوف كاملة.
+                reverseRows = "mirrored".equals(store.arabicLayout());
                 break;
         }
 
-        for (String[] row : rows) {
+        for (int r = 0; r < rows.length; r++) {
+            String[] row = rows[r];
             LinearLayout rowLayout = newRow();
+            boolean standardArabic = mode == Mode.ARABIC && !reverseRows;
             if (reverseRows) {
                 for (int i = row.length - 1; i >= 0; i--) {
                     rowLayout.addView(makeKey(row[i], keyWeight(row[i]), keyHeight(), isAccentKey(row[i])));
                 }
             } else {
                 for (String key : row) {
+                    // في القياسي 101 ينتقل الحذف إلى أقصى يمين الصف العلوي
+                    if (standardArabic && "DEL".equals(key)) continue;
                     rowLayout.addView(makeKey(key, keyWeight(key), keyHeight(), isAccentKey(key)));
+                }
+                if (standardArabic && r == 0) {
+                    rowLayout.addView(makeKey("DEL", 1.3f, keyHeight(), true));
+                }
+                if (standardArabic && r == rows.length - 1) {
+                    rowLayout.addView(makeKey("،", 1f, keyHeight(), false));
+                    rowLayout.addView(makeKey("؟", 1f, keyHeight(), false));
                 }
             }
             keysContainer.addView(rowLayout);
@@ -595,7 +608,8 @@ public class SmartKeyboardService extends InputMethodService {
         TextView key = new TextView(this);
         key.setText(label);
         key.setTextColor(colorKeyText);
-        key.setTextSize(16);
+        key.setTextSize(label.length() <= 2 ? 20 : 15);
+        key.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         key.setGravity(Gravity.CENTER);
         int base = accent ? colorAccent : colorKey;
         int radius = glassEnabled ? 12 : 8;
@@ -1120,14 +1134,14 @@ public class SmartKeyboardService extends InputMethodService {
         TextView chip = new TextView(this);
         chip.setText(text);
         chip.setTextColor(colorKeyText);
-        chip.setTextSize(14);
+        chip.setTextSize(16);
         chip.setGravity(Gravity.CENTER);
         int radius = glassEnabled ? 15 : 8;
         chip.setBackground(drawableFor(colorChip, radius));
         chip.setTag(encodeTag(colorChip, radius));
         chip.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36));
         params.setMarginEnd(dp(6));
         chip.setLayoutParams(params);
         if (listener != null) {
@@ -1309,6 +1323,7 @@ public class SmartKeyboardService extends InputMethodService {
 
     private void showTools() {
         openPanel("🧰 أدوات الكيبورد");
+        addPanelItem("🌍 ترجمة محلية داخل الكيبورد", v -> { translateSourceText = ""; translateResult = ""; showTranslate(); }, null);
         addPanelItem("🧮 حاسبة داخل الكيبورد", v -> showCalculator(), null);
         addPanelItem("✏️ لوحة تحرير ومؤشر", v -> showEditPanel(), null);
         addPanelItem("ً تشكيل وعبارات مشكولة", v -> showTashkeel(), null);
@@ -1549,6 +1564,168 @@ public class SmartKeyboardService extends InputMethodService {
             }
         }
         if (count % 8 != 0) keysContainer.addView(row);
+    }
+
+    // ---------------------------------------------------------------- الترجمة
+
+    private String translateTarget = "en";
+    private String translateSourceText = "";
+    private String translateResult = "";
+
+    private static final String[][] TRANSLATE_LANGS = {
+            {"en", "الإنجليزية"}, {"ar", "العربية"}, {"ur", "الأردية"},
+            {"hi", "الهندية"}, {"fr", "الفرنسية"}, {"es", "الإسبانية"},
+            {"tr", "التركية"}
+    };
+
+    private String langName(String code) {
+        for (String[] lang : TRANSLATE_LANGS) {
+            if (lang[0].equals(code)) return lang[1];
+        }
+        return code;
+    }
+
+    /**
+     * لوحة ترجمة محلية ML Kit: النص لا يغادر الجهاز، ونموذج اللغة
+     * (~30MB) يُنزَّل مرة واحدة من Google بموافقة صريحة ثم يعمل دون إنترنت.
+     * لا ترجمة تلقائية، ولا عمل في الحقول الحساسة.
+     */
+    private void showTranslate() {
+        if (privateMode) {
+            Toast.makeText(this, "الترجمة معطلة في الحقول الحساسة",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (translateSourceText.isEmpty()) {
+            translateSourceText = textForMuse();
+        }
+        openPanel("🌍 ترجمة محلية — النص لا يغادر جهازك");
+        String preview = translateSourceText.isEmpty()
+                ? "اكتب أو حدّد نصاً أولاً ثم افتح الترجمة"
+                : translateSourceText.replace('\n', ' ');
+        addPanelItem("النص: " + preview, v -> { }, null);
+        LinearLayout langRow = newRow();
+        for (String[] lang : TRANSLATE_LANGS) {
+            final String code = lang[0];
+            String label = (code.equals(translateTarget) ? "✓ " : "") + lang[1];
+            langRow.addView(makeActionKey(label, 1f, v -> {
+                translateTarget = code;
+                translateResult = "";
+                showTranslate();
+            }));
+        }
+        keysContainer.addView(langRow);
+        if (!translateResult.isEmpty()) {
+            addPanelItem("الترجمة: " + translateResult.replace('\n', ' '),
+                    v -> { }, null);
+            LinearLayout actions = newRow();
+            actions.addView(makeActionKey("إدراج الترجمة", 2f, v -> {
+                InputConnection ic = getCurrentInputConnection();
+                if (ic != null) {
+                    CharSequence selected = ic.getSelectedText(0);
+                    if (selected != null && selected.length() > 0) {
+                        ic.commitText(translateResult, 1);
+                    } else {
+                        ic.commitText(" " + translateResult, 1);
+                    }
+                }
+                translateSourceText = "";
+                translateResult = "";
+                renderKeyboard();
+            }));
+            actions.addView(makeActionKey("نسخ", 1f, v -> {
+                if (clipboardManager != null) {
+                    clipboardManager.setPrimaryClip(
+                            ClipData.newPlainText("translation", translateResult));
+                    Toast.makeText(this, "نُسخت الترجمة", Toast.LENGTH_SHORT).show();
+                }
+            }));
+            keysContainer.addView(actions);
+        } else if (!translateSourceText.isEmpty()) {
+            addPanelItem("⬇️ ترجم إلى " + langName(translateTarget)
+                            + " (أول مرة يُنزَّل نموذج اللغة ~30MB من Google بموافقتك،"
+                            + " ثم الترجمة على جهازك دون إنترنت)",
+                    v -> runTranslation(), null);
+        }
+        addPanelItem("🗑 حذف نماذج الترجمة المنزلة من الجهاز",
+                v -> deleteTranslateModels(), null);
+        animateKeysIn();
+    }
+
+    private void runTranslation() {
+        final String text = translateSourceText;
+        if (text.isEmpty()) return;
+        Toast.makeText(this, "جارٍ كشف اللغة والترجمة محلياً…",
+                Toast.LENGTH_SHORT).show();
+        com.google.mlkit.nl.languageid.LanguageIdentifier identifier =
+                com.google.mlkit.nl.languageid.LanguageIdentification.getClient();
+        identifier.identifyLanguage(text)
+                .addOnSuccessListener(code -> {
+                    String source = (code == null || "und".equals(code))
+                            ? guessSourceLanguage(text) : code;
+                    if (source.equals(translateTarget)) {
+                        source = "ar".equals(source) ? "en" : "ar";
+                    }
+                    translateWithModel(text, source, translateTarget);
+                })
+                .addOnFailureListener(e ->
+                        translateWithModel(text, guessSourceLanguage(text), translateTarget));
+    }
+
+    private String guessSourceLanguage(String text) {
+        for (char c : text.toCharArray()) {
+            if (c >= '\u0600' && c <= '\u06FF') return "ar";
+        }
+        return "en";
+    }
+
+    private void translateWithModel(String text, String source, String target) {
+        com.google.mlkit.nl.translate.TranslatorOptions options =
+                new com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+                        .setSourceLanguage(source)
+                        .setTargetLanguage(target)
+                        .build();
+        final com.google.mlkit.nl.translate.Translator translator =
+                com.google.mlkit.nl.translate.Translation.getClient(options);
+        translator.downloadModelIfNeeded(
+                        new com.google.mlkit.common.model.DownloadConditions.Builder().build())
+                .addOnSuccessListener(unused -> translator.translate(text)
+                        .addOnSuccessListener(result -> {
+                            translateResult = result;
+                            translator.close();
+                            showTranslate();
+                        })
+                        .addOnFailureListener(e -> {
+                            translator.close();
+                            Toast.makeText(this, "تعذّرت الترجمة على الجهاز",
+                                    Toast.LENGTH_LONG).show();
+                        }))
+                .addOnFailureListener(e -> {
+                    translator.close();
+                    Toast.makeText(this,
+                            "تعذّر تنزيل نموذج اللغة — تحقق من الإنترنت وحاول مجدداً",
+                            Toast.LENGTH_LONG).show();
+                });
+    }
+
+    private void deleteTranslateModels() {
+        com.google.mlkit.common.model.RemoteModelManager manager =
+                com.google.mlkit.common.model.RemoteModelManager.getInstance();
+        manager.getDownloadedModels(
+                        com.google.mlkit.nl.translate.TranslateRemoteModel.class)
+                .addOnSuccessListener(models -> {
+                    if (models.isEmpty()) {
+                        Toast.makeText(this, "لا نماذج منزلة", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    for (com.google.mlkit.nl.translate.TranslateRemoteModel model : models) {
+                        manager.deleteDownloadedModel(model);
+                    }
+                    Toast.makeText(this, "حُذفت نماذج الترجمة من الجهاز",
+                            Toast.LENGTH_LONG).show();
+                })
+                .addOnFailureListener(e -> Toast.makeText(this,
+                        "تعذّر حذف النماذج", Toast.LENGTH_SHORT).show());
     }
 
     // ------------------------------------------------------------- اسأل ميوز
