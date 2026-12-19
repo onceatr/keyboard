@@ -81,6 +81,33 @@ public class KeyboardLayouts {
         ALTERNATIVES.put("!", new String[]{"‼️", "⁉️"});
     }
 
+    /**
+     * Flick لأسفل على حرف الصف العلوي = رقم/رمز دون تبديل التخطيط.
+     * العربية: ض=1 ص=2 ث=3 ق=4 ف=5 غ=6 ع=7 ه=8 خ=9 ح=0، والإنجليزية q..p = 1..0.
+     */
+    private static final Map<String, String> FLICK = new HashMap<>();
+
+    static {
+        String[] arabicTop = {"ض","ص","ث","ق","ف","غ","ع","ه","خ","ح"};
+        String[] englishTop = {"q","w","e","r","t","y","u","i","o","p"};
+        String[] digits = {"1","2","3","4","5","6","7","8","9","0"};
+        for (int i = 0; i < digits.length; i++) {
+            FLICK.put(arabicTop[i], digits[i]);
+            FLICK.put(englishTop[i], digits[i]);
+        }
+        FLICK.put("ج", "@"); FLICK.put("د", "#");
+        FLICK.put("ش", "!"); FLICK.put("س", "؟");
+        FLICK.put("ي", "،"); FLICK.put("ب", ".");
+        FLICK.put("ل", "-"); FLICK.put("ا", "_");
+        FLICK.put("ت", "("); FLICK.put("ن", ")");
+        FLICK.put("م", "/"); FLICK.put("ك", ":");
+        FLICK.put("ط", ";"); FLICK.put("ذ", "\"");
+    }
+
+    public static String flickFor(String key) {
+        return key == null ? null : FLICK.get(key.toLowerCase(java.util.Locale.ROOT));
+    }
+
     public static String[] alternativesFor(String key) {
         if (key == null) return null;
         String[] alt = ALTERNATIVES.get(key);
